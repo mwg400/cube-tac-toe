@@ -1,0 +1,598 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Cube-Tac-Toe</title>
+<style>
+  :root { --bg:#10131a; --panel:#1b2030; --x:#e23b4e; --o:#2f7bff; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; height:100%; background:var(--bg); color:#e8ecf4;
+    font-family:"Segoe UI",system-ui,sans-serif; overflow:hidden; }
+  #stage { position:fixed; inset:0; }
+  canvas { display:block; touch-action:none; }
+  #ui {
+    position:fixed; top:14px; left:14px; width:300px; max-width:calc(100% - 28px);
+    background:rgba(27,32,48,.92); border:1px solid #2c3450; border-radius:14px;
+    padding:16px 16px 14px; backdrop-filter:blur(6px); box-shadow:0 10px 30px rgba(0,0,0,.45);
+  }
+  h1 { font-size:18px; margin:0 0 4px; letter-spacing:.5px; }
+  .sub { font-size:12px; color:#9aa6c4; margin:0 0 12px; line-height:1.4; }
+  #status { font-size:15px; font-weight:600; margin:0 0 10px; min-height:22px; }
+  .turn-x { color:var(--x); } .turn-o { color:var(--o); }
+  .hint { font-size:12px; color:#9aa6c4; margin:0 0 12px; min-height:16px; }
+  .label { font-size:11px; text-transform:uppercase; letter-spacing:1px; color:#7e8aae; margin:10px 0 6px; }
+  .moves { display:grid; grid-template-columns:repeat(6,1fr); gap:6px; }
+  .moves button {
+    font:600 13px/1 "Segoe UI",sans-serif; padding:9px 0; border-radius:8px;
+    border:1px solid #34406a; background:#222a42; color:#dbe2f5; cursor:pointer;
+  }
+  .moves button:hover:not(:disabled) { background:#30406e; border-color:#4a5da0; }
+  .moves button:disabled { opacity:.32; cursor:not-allowed; }
+  #restart {
+    margin-top:14px; width:100%; padding:10px; border-radius:9px; border:1px solid #3a4670;
+    background:#2a3252; color:#e8ecf4; font:600 13px/1 sans-serif; cursor:pointer;
+  }
+  #restart:hover { background:#34406a; }
+  .win { color:#ffd34d; }
+  #overlay {
+    position:fixed; inset:0; display:none; align-items:center; justify-content:center;
+    background:rgba(8,10,16,.66); backdrop-filter:blur(3px); z-index:50;
+    animation:fade .25s ease;
+  }
+  #overlay.show { display:flex; }
+  @keyframes fade { from{opacity:0} to{opacity:1} }
+  #modal {
+    width:330px; max-width:calc(100% - 32px); text-align:center;
+    background:linear-gradient(160deg,#222a42,#171c2c); border:1px solid #3a4670;
+    border-radius:18px; padding:30px 26px 24px; box-shadow:0 24px 60px rgba(0,0,0,.6);
+    animation:pop .3s cubic-bezier(.2,1.3,.4,1);
+  }
+  @keyframes pop { from{transform:scale(.85);opacity:0} to{transform:scale(1);opacity:1} }
+  #modal .badge { font-size:52px; font-weight:800; line-height:1; margin-bottom:10px; }
+  #modal h2 { margin:0 0 6px; font-size:24px; }
+  #modal p { margin:0 0 22px; color:#9aa6c4; font-size:13px; }
+  #modal button {
+    width:100%; padding:12px; border-radius:11px; border:none; cursor:pointer;
+    font:700 15px/1 "Segoe UI",sans-serif; color:#fff;
+    background:linear-gradient(90deg,#3457c8,#5a7bff);
+  }
+  #modal button:hover { filter:brightness(1.1); }
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<div id="overlay">
+  <div id="modal">
+    <div class="badge" id="modalBadge"></div>
+    <h2 id="modalTitle"></h2>
+    <p id="modalSub"></p>
+    <button id="modalBtn">Play again</button>
+  </div>
+</div>
+<div id="ui">
+  <h1>Cube-Tac-Toe</h1>
+  <p class="sub">Drag empty space to rotate the cube &middot; scroll to zoom. Each turn: click an empty white sticker to place your mark, then make one cube move. Get 3-in-a-row on any single face to win.</p>
+  <div id="status"></div>
+  <div class="hint" id="hint"></div>
+  <div class="label">Cube move (after placing)</div>
+  <div class="moves" id="moves"></div>
+  <button id="restart">New game</button>
+  <button id="selftest" style="margin-top:8px;width:100%;padding:9px;border-radius:9px;border:1px solid #3a4670;background:#23304e;color:#cfe;font:600 12px/1 sans-serif;cursor:pointer;">Run self-test</button>
+  <div id="report" style="margin-top:10px;font:12px/1.5 ui-monospace,Consolas,monospace;white-space:pre-wrap;"></div>
+</div>
+
+<script type="importmap">
+{ "imports": { "three": "https://unpkg.com/three@0.160.0/build/three.module.js" } }
+</script>
+<script type="module">
+import * as THREE from 'three';
+
+// ---------- scene ----------
+const stage = document.getElementById('stage');
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x10131a);
+
+const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 100);
+let camDist = 8.5;
+const camTarget = new THREE.Vector3(0,0,0);
+
+const renderer = new THREE.WebGLRenderer({ antialias:true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+stage.appendChild(renderer.domElement);
+
+scene.add(new THREE.AmbientLight(0xffffff, 0.85));
+const d1 = new THREE.DirectionalLight(0xffffff, 0.7); d1.position.set(5,8,6); scene.add(d1);
+const d2 = new THREE.DirectionalLight(0xffffff, 0.35); d2.position.set(-6,-3,-5); scene.add(d2);
+
+const cubeGroup = new THREE.Group();
+scene.add(cubeGroup);
+
+// ---------- build cube ----------
+const SPACING = 1;
+const CUBIE = 0.95;
+const cubies = [];
+const stickers = [];
+
+function makeStickerTexture() {
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const t = new THREE.CanvasTexture(c);
+  t.anisotropy = 4;
+  return { canvas:c, tex:t };
+}
+
+function drawSticker(s) {
+  const ctx = s.userData.canvas.getContext('2d');
+  const m = s.userData.mark, win = s.userData.win;
+  ctx.clearRect(0,0,128,128);
+  // sticker face
+  ctx.fillStyle = win ? '#ffe27a' : '#f3f4f7';
+  roundRect(ctx, 6,6,116,116,16); ctx.fill();
+  ctx.lineWidth = 4; ctx.strokeStyle = '#20242e'; ctx.stroke();
+  if (m === 'X') {
+    ctx.strokeStyle = '#e23b4e'; ctx.lineWidth = 16; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(36,36); ctx.lineTo(92,92);
+    ctx.moveTo(92,36); ctx.lineTo(36,92); ctx.stroke();
+  } else if (m === 'O') {
+    ctx.strokeStyle = '#2f7bff'; ctx.lineWidth = 16;
+    ctx.beginPath(); ctx.arc(64,64,30,0,Math.PI*2); ctx.stroke();
+  }
+  s.userData.tex.needsUpdate = true;
+}
+function roundRect(ctx,x,y,w,h,r){
+  ctx.beginPath();
+  ctx.moveTo(x+r,y); ctx.arcTo(x+w,y,x+w,y+h,r); ctx.arcTo(x+w,y+h,x,y+h,r);
+  ctx.arcTo(x,y+h,x,y,r); ctx.arcTo(x,y,x+w,y,r); ctx.closePath();
+}
+
+// sticker definitions: outward normal + plane orientation
+const FACE_DEFS = [
+  { n:[ 1,0,0], pos:[ 0.5,0,0], rot:[0, Math.PI/2,0] },
+  { n:[-1,0,0], pos:[-0.5,0,0], rot:[0,-Math.PI/2,0] },
+  { n:[0, 1,0], pos:[0, 0.5,0], rot:[-Math.PI/2,0,0] },
+  { n:[0,-1,0], pos:[0,-0.5,0], rot:[ Math.PI/2,0,0] },
+  { n:[0,0, 1], pos:[0,0, 0.5], rot:[0,0,0] },
+  { n:[0,0,-1], pos:[0,0,-0.5], rot:[0,Math.PI,0] },
+];
+
+const bodyMat = new THREE.MeshStandardMaterial({ color:0x0c0d10, roughness:0.55, metalness:0.1 });
+const cubieGeo = new THREE.BoxGeometry(CUBIE, CUBIE, CUBIE);
+const stickerGeo = new THREE.PlaneGeometry(0.86, 0.86);
+
+function buildCube() {
+  for (let x=-1; x<=1; x++)
+  for (let y=-1; y<=1; y++)
+  for (let z=-1; z<=1; z++) {
+    if (x===0 && y===0 && z===0) continue;
+    const cubie = new THREE.Group();
+    cubie.position.set(x*SPACING, y*SPACING, z*SPACING);
+    const body = new THREE.Mesh(cubieGeo, bodyMat);
+    cubie.add(body);
+    for (const f of FACE_DEFS) {
+      const onFace = (f.n[0]===1&&x===1)||(f.n[0]===-1&&x===-1)||
+                     (f.n[1]===1&&y===1)||(f.n[1]===-1&&y===-1)||
+                     (f.n[2]===1&&z===1)||(f.n[2]===-1&&z===-1);
+      if (!onFace) continue;
+      const { canvas, tex } = makeStickerTexture();
+      const mat = new THREE.MeshBasicMaterial({ map:tex });
+      const st = new THREE.Mesh(stickerGeo, mat);
+      st.position.set(...f.pos);
+      st.rotation.set(...f.rot);
+      st.userData = {
+        canvas, tex, mark:null, win:false, cubie,
+        localNormal:new THREE.Vector3(...f.n)
+      };
+      drawSticker(st);
+      cubie.add(st);
+      stickers.push(st);
+    }
+    cubie.userData.home = {
+      pos: cubie.position.clone(),
+      quat: cubie.quaternion.clone()
+    };
+    cubies.push(cubie);
+    cubeGroup.add(cubie);
+  }
+}
+buildCube();
+
+// nice starting orientation
+cubeGroup.rotation.set(-0.45, 0.6, 0);
+
+// ---------- game state ----------
+let player = 'X';
+let phase = 'place';      // place | move | animating | over
+let activeTurn = null;
+
+const statusEl = document.getElementById('status');
+const hintEl   = document.getElementById('hint');
+const movesEl  = document.getElementById('moves');
+
+const MOVES = ['U',"U'",'D',"D'",'L',"L'",'R',"R'",'F',"F'",'B',"B'"];
+const moveButtons = [];
+for (const label of MOVES) {
+  const b = document.createElement('button');
+  b.textContent = label;
+  b.onclick = () => onMove(label);
+  b.addEventListener('mouseenter', () => { if (phase === 'move') showPreview(label); });
+  b.addEventListener('mouseleave', clearPreview);
+  b.addEventListener('focus', () => { if (phase === 'move') showPreview(label); });
+  b.addEventListener('blur', clearPreview);
+  movesEl.appendChild(b);
+  moveButtons.push(b);
+}
+
+function updateUI() {
+  if (phase === 'over') return;
+  const cls = player === 'X' ? 'turn-x' : 'turn-o';
+  statusEl.innerHTML = `Turn: <span class="${cls}">Player ${player==='X'?1:2} (${player})</span>`;
+  if (phase === 'place') hintEl.textContent = 'Click an empty white sticker to place your mark.';
+  else if (phase === 'move') hintEl.textContent = 'Mark placed. Now choose a cube move.';
+  else hintEl.textContent = 'Rotating…';
+  const allowMove = (phase === 'move');
+  for (const b of moveButtons) b.disabled = !allowMove;
+}
+updateUI();
+
+// ---------- placing ----------
+const raycaster = new THREE.Raycaster();
+const ndc = new THREE.Vector2();
+
+function tryPlace(event) {
+  if (phase !== 'place') return;
+  const r = renderer.domElement.getBoundingClientRect();
+  ndc.x = ((event.clientX - r.left) / r.width) * 2 - 1;
+  ndc.y = -((event.clientY - r.top) / r.height) * 2 + 1;
+  raycaster.setFromCamera(ndc, camera);
+  const hits = raycaster.intersectObjects(stickers, false);
+  if (!hits.length) return;
+  const s = hits[0].object;
+  if (s.userData.mark) return;            // occupied
+  s.userData.mark = player;
+  drawSticker(s);
+  phase = 'move';
+  updateUI();
+}
+
+// ---------- cube moves ----------
+function easeInOut(t){ return t<0.5 ? 2*t*t : 1-Math.pow(-2*t+2,2)/2; }
+
+function onMove(label) {
+  if (phase !== 'move') return;
+  clearPreview();
+  const face = label[0];
+  const prime = label.length > 1;
+  const map = { U:['y',1], D:['y',-1], R:['x',1], L:['x',-1], F:['z',1], B:['z',-1] };
+  const [axis, layer] = map[face];
+  const axisVec = new THREE.Vector3(axis==='x'?1:0, axis==='y'?1:0, axis==='z'?1:0);
+  const base = -Math.sign(layer) * Math.PI/2;        // clockwise from outside
+  const target = prime ? -base : base;
+
+  const pivot = new THREE.Group();
+  cubeGroup.add(pivot);
+  const comp = c => axis==='x'?c.position.x : axis==='y'?c.position.y : c.position.z;
+  const members = cubies.filter(c => Math.round(comp(c)/SPACING) === layer);
+  for (const c of members) pivot.attach(c);
+
+  activeTurn = { pivot, members, axisVec, target, applied:0,
+                 start:performance.now(), duration:300 };
+  phase = 'animating';
+  updateUI();
+}
+
+function updateTurn() {
+  const a = activeTurn;
+  const t = Math.min(1, (performance.now() - a.start) / a.duration);
+  const desired = a.target * easeInOut(t);
+  a.pivot.rotateOnAxis(a.axisVec, desired - a.applied);
+  a.applied = desired;
+  if (t >= 1) finalizeTurn();
+}
+
+function finalizeTurn() {
+  const a = activeTurn;
+  for (const c of a.members) {
+    cubeGroup.attach(c);
+    c.position.set(Math.round(c.position.x/SPACING)*SPACING,
+                   Math.round(c.position.y/SPACING)*SPACING,
+                   Math.round(c.position.z/SPACING)*SPACING);
+  }
+  cubeGroup.remove(a.pivot);
+  activeTurn = null;
+
+  const mover = player;
+  const other = player === 'X' ? 'O' : 'X';
+  let result = checkWin(mover) ? mover : (checkWin(other) ? other : null);
+
+  if (result) {
+    endGame(result);
+  } else if (stickers.every(s => s.userData.mark)) {
+    endGame(null);                          // draw: every sticker filled
+  } else {
+    player = other;
+    phase = 'place';
+    updateUI();
+  }
+}
+
+// ---------- win detection (in cube-local space) ----------
+function checkWin(mark) {
+  const faces = { 'x+':{}, 'x-':{}, 'y+':{}, 'y-':{}, 'z+':{}, 'z-':{} };
+  const n = new THREE.Vector3();
+  for (const s of stickers) {
+    const c = s.userData.cubie;
+    n.copy(s.userData.localNormal).applyQuaternion(c.quaternion);
+    const nx=Math.round(n.x), ny=Math.round(n.y), nz=Math.round(n.z);
+    const px=Math.round(c.position.x/SPACING), py=Math.round(c.position.y/SPACING), pz=Math.round(c.position.z/SPACING);
+    let key, a, b;
+    if (nx===1){key='x+';a=py;b=pz;} else if (nx===-1){key='x-';a=py;b=pz;}
+    else if (ny===1){key='y+';a=px;b=pz;} else if (ny===-1){key='y-';a=px;b=pz;}
+    else if (nz===1){key='z+';a=px;b=py;} else if (nz===-1){key='z-';a=px;b=py;}
+    else continue;
+    faces[key][a+','+b] = s;
+  }
+  const lines = [];
+  for (let a=-1;a<=1;a++) lines.push([[a,-1],[a,0],[a,1]]);
+  for (let b=-1;b<=1;b++) lines.push([[-1,b],[0,b],[1,b]]);
+  lines.push([[-1,-1],[0,0],[1,1]]);
+  lines.push([[-1,1],[0,0],[1,-1]]);
+
+  for (const key in faces) {
+    const grid = faces[key];
+    for (const ln of lines) {
+      const cells = ln.map(([a,b]) => grid[a+','+b]);
+      if (cells.every(s => s && s.userData.mark === mark)) {
+        winners = cells;
+        return true;
+      }
+    }
+  }
+  return false;
+}
+let winners = null;
+
+function endGame(result) {
+  phase = 'over';
+  for (const b of moveButtons) b.disabled = true;
+  if (result) {
+    if (winners) { winners.forEach(s => { s.userData.win = true; drawSticker(s); }); }
+    const cls = result === 'X' ? 'turn-x' : 'turn-o';
+    statusEl.innerHTML = `<span class="${cls}">Player ${result==='X'?1:2} (${result}) wins!</span>`;
+    hintEl.innerHTML = '<span class="win">Three in a row on one face.</span>';
+    showModal(result);
+  } else {
+    statusEl.textContent = 'Draw — every sticker is filled.';
+    hintEl.textContent = '';
+    showModal(null);
+  }
+}
+
+const overlayEl = document.getElementById('overlay');
+function showModal(result) {
+  const badge = document.getElementById('modalBadge');
+  const title = document.getElementById('modalTitle');
+  const sub   = document.getElementById('modalSub');
+  if (result) {
+    badge.textContent = result;
+    badge.style.color = result === 'X' ? 'var(--x)' : 'var(--o)';
+    title.textContent = `Player ${result==='X'?1:2} wins!`;
+    sub.textContent = 'Three marks in a row on a single face.';
+  } else {
+    badge.textContent = '=';
+    badge.style.color = '#9aa6c4';
+    title.textContent = "It's a draw";
+    sub.textContent = 'Every sticker is filled with no winning line.';
+  }
+  overlayEl.classList.add('show');
+}
+function hideModal() { overlayEl.classList.remove('show'); }
+document.getElementById('modalBtn').onclick = () => { hideModal(); restart(); };
+
+function restart() {
+  for (const c of cubies) {
+    cubeGroup.attach(c);
+    c.position.copy(c.userData.home.pos);
+    c.quaternion.copy(c.userData.home.quat);
+  }
+  for (const s of stickers) { s.userData.mark = null; s.userData.win = false; drawSticker(s); }
+  winners = null;
+  player = 'X';
+  phase = 'place';
+  activeTurn = null;
+  hideModal();
+  updateUI();
+}
+document.getElementById('restart').onclick = restart;
+
+// ---------- drag to orbit / click to place ----------
+let dragging = false, lastX=0, lastY=0, moved=0;
+const dom = renderer.domElement;
+
+dom.addEventListener('pointerdown', e => {
+  dragging = true; moved = 0; lastX = e.clientX; lastY = e.clientY;
+  dom.setPointerCapture(e.pointerId);
+});
+dom.addEventListener('pointermove', e => {
+  if (!dragging) return;
+  const dx = e.clientX - lastX, dy = e.clientY - lastY;
+  lastX = e.clientX; lastY = e.clientY;
+  moved += Math.abs(dx) + Math.abs(dy);
+  cubeGroup.rotateOnWorldAxis(new THREE.Vector3(0,1,0), dx*0.01);
+  cubeGroup.rotateOnWorldAxis(new THREE.Vector3(1,0,0), dy*0.01);
+});
+dom.addEventListener('pointerup', e => {
+  dragging = false;
+  if (moved < 6) tryPlace(e);   // treat as a click
+});
+dom.addEventListener('wheel', e => {
+  e.preventDefault();
+  camDist = THREE.MathUtils.clamp(camDist + Math.sign(e.deltaY)*0.6, 4.5, 16);
+}, { passive:false });
+
+// ---------- hover preview: glow the layer + show rotation arrow ----------
+const previewGroup = new THREE.Group();
+cubeGroup.add(previewGroup);
+const glowBoxGeo = new THREE.BoxGeometry(1.04, 1.04, 1.04);
+const glowEdgeGeo = new THREE.EdgesGeometry(glowBoxGeo);
+const glowMat = new THREE.MeshBasicMaterial({
+  color:0x36e3ff, transparent:true, opacity:0.16, depthWrite:false, blending:THREE.AdditiveBlending });
+const glowEdgeMat = new THREE.LineBasicMaterial({ color:0x9cf3ff, transparent:true, opacity:0.65 });
+const arrowMat = new THREE.MeshBasicMaterial({ color:0xffcf3a });
+
+function clearPreview() {
+  for (const c of [...previewGroup.children]) {
+    previewGroup.remove(c);
+    c.traverse(o => { if (o.userData.dispose && o.geometry) o.geometry.dispose(); });
+  }
+}
+
+function showPreview(label) {
+  clearPreview();
+  const face = label[0], prime = label.length > 1;
+  const map = { U:['y',1], D:['y',-1], R:['x',1], L:['x',-1], F:['z',1], B:['z',-1] };
+  const [axis, layer] = map[face];
+  const n = new THREE.Vector3(axis==='x'?layer:0, axis==='y'?layer:0, axis==='z'?layer:0); // outward (|layer|=1)
+
+  // glowing slab: the 9 cells of the layer
+  for (const a of [-1,0,1]) for (const b of [-1,0,1]) {
+    const pos = axis==='x' ? new THREE.Vector3(layer,a,b)
+              : axis==='y' ? new THREE.Vector3(a,layer,b)
+                           : new THREE.Vector3(a,b,layer);
+    pos.multiplyScalar(SPACING);
+    const box = new THREE.Mesh(glowBoxGeo, glowMat); box.position.copy(pos);
+    const edge = new THREE.LineSegments(glowEdgeGeo, glowEdgeMat); edge.position.copy(pos);
+    previewGroup.add(box, edge);
+  }
+
+  // rotation arrow on the outer face. Viewed from outside (+n): non-prime = clockwise.
+  const dir = prime ? 1 : -1;                 // +1 CCW, -1 CW (in local XY seen from +Z)
+  const R = 0.95, sweep = Math.PI*1.5, a0 = Math.PI*0.3;
+  const pts = [];
+  for (let i=0;i<=48;i++){ const ang=a0+dir*sweep*(i/48); pts.push(new THREE.Vector3(Math.cos(ang)*R, Math.sin(ang)*R, 0)); }
+  const tube = new THREE.Mesh(
+    new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 48, 0.06, 8, false), arrowMat);
+  tube.userData.dispose = true;
+  const endAng = a0 + dir*sweep;
+  const cone = new THREE.Mesh(new THREE.ConeGeometry(0.17, 0.36, 14), arrowMat);
+  cone.userData.dispose = true;
+  cone.position.set(Math.cos(endAng)*R, Math.sin(endAng)*R, 0);
+  const tan = new THREE.Vector3(-Math.sin(endAng), Math.cos(endAng), 0).multiplyScalar(dir).normalize();
+  cone.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0), tan);
+
+  const arrow = new THREE.Group();
+  arrow.add(tube, cone);
+  arrow.quaternion.setFromUnitVectors(new THREE.Vector3(0,0,1), n.clone().normalize());
+  arrow.position.copy(n.clone().normalize().multiplyScalar(1.9));
+  previewGroup.add(arrow);
+}
+
+// ---------- self-test harness (drives the real game functions) ----------
+const reportEl = document.getElementById('report');
+
+function forceCompleteTurn() {        // fast-forward the REAL animated turn to its end
+  if (activeTurn) { activeTurn.start -= 1e7; updateTurn(); }
+}
+function stickerAt(faceKey, a, b) {   // find the sticker currently on (faceKey, a, b)
+  const n = new THREE.Vector3();
+  for (const s of stickers) {
+    const c = s.userData.cubie;
+    n.copy(s.userData.localNormal).applyQuaternion(c.quaternion);
+    const nx=Math.round(n.x), ny=Math.round(n.y), nz=Math.round(n.z);
+    const px=Math.round(c.position.x/SPACING), py=Math.round(c.position.y/SPACING), pz=Math.round(c.position.z/SPACING);
+    let k,aa,bb;
+    if (nx===1){k='x+';aa=py;bb=pz;} else if (nx===-1){k='x-';aa=py;bb=pz;}
+    else if (ny===1){k='y+';aa=px;bb=pz;} else if (ny===-1){k='y-';aa=px;bb=pz;}
+    else if (nz===1){k='z+';aa=px;bb=py;} else if (nz===-1){k='z-';aa=px;bb=py;}
+    else continue;
+    if (k===faceKey && aa===a && bb===b) return s;
+  }
+  return null;
+}
+function setFaceMark(faceKey, cells, mark) {
+  for (const [a,b] of cells) { const s = stickerAt(faceKey,a,b); if (s) { s.userData.mark = mark; drawSticker(s); } }
+}
+
+function runSelfTest() {
+  const log = []; let pass=0, fail=0;
+  const ok = (name, cond) => { cond ? pass++ : fail++; log.push((cond?'✓ ':'✗ ')+name); };
+
+  restart();
+  const home = cubies.map(c => c.userData.home.pos.clone());
+  const allHome = () => cubies.every((c,i) => c.position.distanceTo(home[i]) < 1e-6);
+
+  // 1. button state machine
+  ok('move buttons disabled at start', moveButtons.every(b => b.disabled));
+  const empty = stickers.find(s => !s.userData.mark);
+  empty.userData.mark = player; drawSticker(empty); phase='move'; updateUI();
+  ok('move buttons ENABLED after placing a mark', moveButtons.every(b => !b.disabled));
+  forceState_animating_disabled: {
+    phase='move'; onMove('R');                      // enters real 'animating' phase
+    ok('move buttons disabled DURING a turn', moveButtons.every(b => b.disabled) && phase==='animating');
+    forceCompleteTurn();
+    ok('move buttons disabled after turn completes (place phase)', moveButtons.every(b => b.disabled) && phase==='place');
+  }
+
+  // 2. every move button performs a valid 90° turn that 4x-cancels (real onMove + finalize path)
+  for (const face of ['U','D','L','R','F','B']) {
+    restart();
+    for (let i=0;i<4;i++){ phase='move'; onMove(face); forceCompleteTurn(); }
+    ok(`${face}×4 restores solved cube`, allHome());
+  }
+  // 3. a move and its prime cancel
+  restart();
+  phase='move'; onMove('R');  forceCompleteTurn();
+  phase='move'; onMove("R'"); forceCompleteTurn();
+  ok("R then R' cancels exactly", allHome());
+
+  // 4. marks travel with stickers through a turn (placed mark must still exist somewhere)
+  restart();
+  const tracked = stickerAt('z+', 1, 1); tracked.userData.mark='X'; drawSticker(tracked);
+  phase='move'; onMove('R'); forceCompleteTurn();
+  ok('placed mark persists through a cube move', tracked.userData.mark==='X');
+
+  // 5. win detection: row / column / diagonal / no-false-positive
+  restart(); setFaceMark('z+', [[-1,-1],[-1,0],[-1,1]], 'X');
+  ok('detects a ROW win on a face', checkWin('X')===true && checkWin('O')===false);
+  restart(); setFaceMark('z+', [[-1,-1],[0,-1],[1,-1]], 'X');
+  ok('detects a COLUMN win on a face', checkWin('X')===true);
+  restart(); setFaceMark('z+', [[-1,-1],[0,0],[1,1]], 'O');
+  ok('detects a DIAGONAL win on a face', checkWin('O')===true);
+  restart(); setFaceMark('z+', [[-1,-1],[0,0],[-1,1]], 'X');
+  ok('no false positive on a non-line', checkWin('X')===false);
+  // a line must be on ONE face: spread 3 marks across different faces -> no win
+  restart();
+  setFaceMark('z+', [[-1,-1]], 'X'); setFaceMark('x+', [[-1,-1]], 'X'); setFaceMark('y+', [[-1,-1]], 'X');
+  ok('3 marks across different faces is NOT a win', checkWin('X')===false);
+
+  // 6. restart clears everything
+  restart();
+  ok('restart clears all marks', stickers.every(s => !s.userData.mark));
+  ok('restart returns cube to solved & player X', allHome() && player==='X' && phase==='place');
+
+  restart();   // leave a clean game for the user
+  reportEl.innerHTML = `<b style="color:${fail?'#ff8a8a':'#7CFC9A'}">`
+    + `${fail? fail+' FAILED':'ALL '+pass+' PASSED'}</b> (${pass}/${pass+fail})\n` + log.join('\n');
+}
+document.getElementById('selftest').onclick = runSelfTest;
+
+// ---------- render loop ----------
+function resize() {
+  const w = innerWidth, h = innerHeight;
+  renderer.setSize(w, h);
+  camera.aspect = w/h; camera.updateProjectionMatrix();
+}
+addEventListener('resize', resize);
+resize();
+
+function loop() {
+  requestAnimationFrame(loop);
+  if (activeTurn) updateTurn();
+  camera.position.set(0,0,camDist);
+  camera.lookAt(camTarget);
+  renderer.render(scene, camera);
+}
+loop();
+</script>
+</body>
+</html>
